@@ -57,6 +57,76 @@ docker service update --with-registry-auth \
 Num nó amd64 o manifesto resolve automaticamente para o sub-manifesto amd64.
 Sempre verifique o site após o deploy (`https://call.trecofantastico.com.br/`).
 
+## Fluxo do fork (`vyzotech/astracalls`)
+
+Este repositório é um **fork**. Tudo acima descreve o projeto original
+(`upstream`, imagem `astraonline/astracalls`); esta seção descreve como o fork é
+atualizado, publicado e implantado.
+
+| Remote | Repositório | Uso |
+|--------|-------------|-----|
+| `origin` | o fork | onde se dá push |
+| `upstream` | `AstraOnlineWeb/AstraCalls` | só leitura (`git fetch`) |
+
+**Nunca dê push no `upstream` nem abra PR para ele sem pedido explícito.**
+Confira a branch atual (`git status -sb`) antes de qualquer commit, amend ou push.
+
+### Atualizar o fork com o upstream
+
+A `main` do fork é a `upstream/develop` mais os commits próprios do fork por cima.
+
+```bash
+git fetch --all --prune
+git rebase upstream/develop            # na branch com os commits do fork
+go test ./cmd/server/                  # ver nota abaixo se não houver Go
+git push --force-with-lease origin HEAD:main
+```
+
+- Em conflito, veja primeiro se o upstream já resolveu o mesmo problema; se sim,
+  fique com a versão dele e mantenha só o que ainda é exclusivo do fork. Depois
+  ajuste a mensagem do commit para descrever o que sobrou.
+- Sem Go na máquina, rode os testes num container:
+
+  ```bash
+  docker run --rm -v "$PWD":/src -w /src \
+    -v astracalls-gomod:/go/pkg/mod -v astracalls-gocache:/root/.cache/go-build \
+    golang:1.26.10-bookworm go test ./cmd/server/
+  ```
+
+### Gerar e publicar a imagem do fork
+
+A CI **não** publica a imagem do fork: o workflow envia para
+`astraonline/astracalls`, só dispara em `develop`, tag `v*` ou manualmente, e o
+fork não tem os runners Ubicloud (os jobs ficam na fila). A build é feita na
+**máquina de desenvolvimento** (nunca na VPS), logado no Docker Hub como
+`vyzotech`:
+
+```bash
+git submodule update --init --recursive
+SHA=$(git rev-parse --short HEAD)
+docker buildx build --platform linux/amd64 \
+  --build-arg BUILD_REV=$(git rev-parse HEAD) --build-arg BUILD_VERSION=develop \
+  -t vyzotech/astracalls:$SHA -t vyzotech/astracalls:develop --push .
+docker buildx imagetools inspect vyzotech/astracalls:$SHA
+```
+
+- Builde a partir do commit que está na `main` do fork, com a árvore limpa.
+- Cada publicação leva duas tags: o hash curto do commit (fixa, serve de
+  rollback) e `:develop` (sobrescrita a cada publicação).
+- A imagem do fork é **só `linux/amd64`**; a regra de multi-arch vale para a
+  `astraonline/astracalls`. Para publicar arm64 também é preciso instalar o QEMU
+  binfmt na máquina de build e montar o manifesto das duas arquiteturas.
+
+### Deploy do fork
+
+Publicar não implanta. Na VPS, use a tag do commit (o Swarm pode não puxar de
+novo uma `:develop` que já tem em cache):
+
+```bash
+docker service update --with-registry-auth \
+  --image vyzotech/astracalls:<sha> wacalls_wacalls
+```
+
 ## Versionamento
 
 Não corte versão (tag `v*` / release / `CHANGELOG`) sem pedido explícito.
